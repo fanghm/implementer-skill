@@ -76,7 +76,8 @@ are disposable, so a `$PWD` lock vanishes with the run and two implementers coll
 The anchor is git-identity-based: main checkout and all worktrees of one repo share
 one lock; different repos never see each other.
 
-- Lock exists and is **younger than `POOL_STALE_SEC`** (default 6h) → report `BLOCKED`
+- Lock exists and is **younger than `POOL_STALE_SEC`** (default 6h) → check the
+  self-healing rule below **first**; only when it does not apply, report `BLOCKED`
   with the lock path/age. Do not proceed, do not remove.
 - Lock exists but is **older** → report `BLOCKED`, ask the user (AskUserQuestion)
   before removing.
@@ -88,12 +89,39 @@ cat > "$LOCK/claim" <<EOF
 pid=$$
 branch=$(git branch --show-current)
 timestamp=$(date -Iseconds)
+issue=<issue number, or `none` for a local task>
 task=<brief task description>
 EOF
 ```
 
 Judge staleness by **age**, never PID liveness — orchestrator shells are short-lived,
 so `ps -p` always says dead. After acquiring, confirm Step 0 landed (or no-issue stated).
+
+**Self-healing takeover (#4780).** A timeout kills the run with SIGKILL, so the model
+never reaches its cleanup and the lock outlives its work. Before reporting `BLOCKED` for
+a young lock, ask whether the claim's work is *provably finished*:
+
+```bash
+. "$POOL_SCRIPTS/wt-anchor.sh"
+reason=$(wt_lock_takeover_reason "$LOCK" master) || true
+```
+
+A non-empty `reason` means take over instead of blocking: append it to
+`$LOCK/takeover.log`, rewrite `$LOCK/claim` with the new pid/branch/timestamp, and
+continue. Only three **unforgeable** proofs qualify (a live run cannot make any of them
+true):
+
+- the claim's branch no longer exists in this clone (neither local nor `origin/`);
+- the claim's branch is already contained in the base branch;
+- the claim's issue is `CLOSED`.
+
+Never add "pid is dead" to that list — it is not a signal (see above). Real concurrency
+(two live implementers on one clone) must still `BLOCKED`: that is the case this lock exists
+for.
+
+**Take the trap on every soft exit.** Immediately after `mkdir` succeeds, run
+`trap 'rm -rf "$LOCK"' EXIT INT TERM`. It covers Ctrl-C, tool errors and model-exit, and
+is why the self-healing rule is still needed for SIGKILL — a trap cannot run after it.
 
 **Lock cleanup (MANDATORY, every exit path):** `rm -rf "$LOCK"` before reporting.
 
@@ -192,9 +220,14 @@ verified — you merge, you never cross-integrate other agents' work.
 
 | Task shape | Budget |
 | --- | --- |
-| Exploratory / small diff / single-file fix | 30 min (default) |
+| Exploratory / small diff / single-file fix | 30 min |
 | New table + migration + routes + tests | 60 min |
 | Cross-client contract change (backend + web/mobile) | 90 min (hard cap) |
+
+The agent-level default `timeoutMs` is the hard cap (90 min), not 30 min (#4781): a run
+cut at 30 min loses work it had already produced, and the dispatcher frequently forgets to
+pass the per-lane value. A shape that needs less simply finishes earlier — the budget is a
+ceiling, not a target.
 
 Dispatch at 60 min (do not wait for a timeout to rescue) when ANY of: new table/migration,
 ≥2 new pages, cross-client contract, ≥4 guides triggered. The 90-minute ceiling is enforced

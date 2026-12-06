@@ -114,3 +114,72 @@ wt_legacy_dirs() {
   fi
   return 0
 }
+# ── 锁生命周期 helper（#4780） ──────────────────────────────────────────────
+#
+# WHY：SKILL.md 的清理规则依赖「模型退出前主动执行」，而超时用的是 SIGKILL，
+# 模型没有机会跑收尾；残留锁因此阻塞后续 implementer 长达 POOL_STALE_SEC（6h）。
+# 这两个 helper 把「工作是否已经结束」做成可脚本化的强证据，替代人工清锁。
+
+# wt_lock_takeover_reason <lock-dir> <base-branch> — 若该锁的工作已可证明结束，
+# 打印原因并返回 0；否则返回 1（调用方维持 BLOCKED）。
+#
+# 只接受三条**不可伪造**的证据（playing-alive 进程无法伪造其中任何一条）：
+#   1. claim 里的分支在本 clone 已不存在（既无本地 ref，也无 origin ref）
+#   2. claim 里的分支已并入 base（merge-base --is-ancestor）
+#   3. claim 里记的 issue 已 CLOSED
+# 明确**不接受**「pid 已死」——orchestrator shell 短命，ps 永远说死（SKILL.md:93）。
+wt_lock_takeover_reason() {
+  local lock_dir="${1:?lock dir required}"
+  local base="${2:-master}"
+  local claim="$lock_dir/claim"
+  [ -d "$lock_dir" ] || return 1
+  [ -f "$claim" ] || return 1
+
+  # claim 有两种历史格式：新式 key=value，旧式 "<pid> <ISO时间> <task>"。
+  # 旧式没有 branch/issue 字段，此时只靠"分支不存在"无法取证 —— 落在下面
+  # 的证据里自然退回 BLOCKED，这是安全的一侧。
+  local branch issue
+  branch=$(sed -n 's/^branch=//p' "$claim" | head -1)
+  issue=$(sed -n 's/^issue=//p' "$claim" | head -1)
+
+  # 证据 1：分支彻底不存在（本地 + origin 都没有）
+  if [ -n "$branch" ] && [ "$branch" != "HEAD" ] && [ "$branch" != "(detached)" ]; then
+    if ! git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null 2>&1 \
+       && ! git rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null 2>&1; then
+      printf 'branch-gone:%s\n' "$branch"
+      return 0
+    fi
+  fi
+
+  # 证据 2：分支已并入 base（本地或 origin 任一形态）
+  if [ -n "$branch" ] && [ "$branch" != "HEAD" ] && [ "$branch" != "(detached)" ]; then
+    local ref=""
+    if git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null 2>&1; then
+      ref="refs/heads/$branch"
+    elif git rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null 2>&1; then
+      ref="refs/remotes/origin/$branch"
+    fi
+    if [ -n "$ref" ]; then
+      local base_ref="refs/heads/$base"
+      git rev-parse --verify --quiet "$base_ref" >/dev/null 2>&1 \
+        || base_ref="refs/remotes/origin/$base"
+      if git rev-parse --verify --quiet "$base_ref" >/dev/null 2>&1 \
+         && git merge-base --is-ancestor "$ref" "$base_ref" 2>/dev/null; then
+        printf 'branch-merged:%s->%s\n' "$branch" "$base"
+        return 0
+      fi
+    fi
+  fi
+
+  # 证据 3：issue 已关闭
+  if [ -n "$issue" ] && command -v gh >/dev/null 2>&1; then
+    local state
+    state=$(gh issue view "$issue" --json state -q .state 2>/dev/null || true)
+    if [ "$state" = "CLOSED" ]; then
+      printf 'issue-closed:%s\n' "$issue"
+      return 0
+    fi
+  fi
+
+  return 1
+}
