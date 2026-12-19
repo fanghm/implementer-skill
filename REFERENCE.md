@@ -113,6 +113,24 @@ duplicates the owner's run); never pull/build/start a container unless the repo'
 workflow requires it; prefer deferring over guessing; record every deferral with the exact
 command and owner — a deferred gate nobody claims is the failure mode this policy creates.
 
+**Flake verdict — a red that is not a regression.** A failing test that PASSES when re-run as
+a single node (`pytest <file>::<node> -q`) under the same command shape is a FLAKE, not a red:
+record it (file::node, the failure text, the shard command, the wall time), continue the lane,
+and never weaken the assertion to make it pass. Re-running the whole shard "to wait for green"
+is not evidence and is forbidden.
+
+A flake is a finding, not a licence: file a separate tracking issue (tech-debt class) carrying
+that evidence before reporting DONE — a flake silently absorbed today is the same flake that
+reddens a release branch tomorrow. Do not fix a flake inside a feature PR unless the PR already
+owns the test (AGENTS rule 27 scope).
+
+Two flake shapes need different follow-up and the tracking issue must say which it is:
+
+- **isolation** — passes alone, fails only inside the parallel shard (process-level residue,
+  leaked patches, shared module-level caches);
+- **threshold/timing** — a wall-clock or budget assertion that tripped under shared-runner
+  load; needs a relative/percentile bound, never a re-run.
+
 ---
 
 ## §D Worktree pool — mechanics, migration, sweep
@@ -205,6 +223,7 @@ gh run view <RUN_ID> --log-failed
 | [C] Your code bug | failures in files you changed; up to date | diagnose from logs, fix (fix-worker ok), push |
 | [D] Infrastructure | runner deaths, timeouts, network | `gh run rerun <RUN_ID> --failed` |
 | [E] Third-party / dependency | new upstream broke the job | BLOCKED with evidence. Do not code around it |
+| [F] Flake (passes alone) | isolation / threshold-timing | single-node re-run to confirm → file a tech-debt issue (§C flake verdict), then continue |
 
 ---
 
