@@ -5,7 +5,12 @@ tools: read, write, edit, bash, grep, find, ls, subagent
 model: inherit
 thinking: high
 timeoutMs: 5400000
-toolBudget: {"soft": 80, "hard": 140}
+# The implementer's OWN run is not a lane: it must fit implement + five-angle review +
+# fix round + PR + CI loop, and the platform's soft-limit injection is a literal
+# "finalize now" message the model obeys. With the lane default (80/140) it fired before
+# Phase 2 and #4928 shipped unreviewed (#4929), so the implementer carries a run-sized
+# budget instead. Lanes still get {"soft": 80, "hard": 140} from the SKILL body.
+toolBudget: {"soft": 250, "hard": 400}
 systemPromptMode: replace
 inheritProjectContext: true
 inheritSkills: false

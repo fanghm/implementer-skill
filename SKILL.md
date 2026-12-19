@@ -129,7 +129,9 @@ is why the self-healing rule is still needed for SIGKILL — a trap cannot run a
 
 - 🚫 NEVER cherry-pick into / modify master/main directly; NEVER leave partial work
 - 🚫 NEVER attempt cross-branch integration in the orchestrator session
-- 🚫 NEVER start Phase 2 while any lane is pending; NEVER report DONE without green CI
+- 🚫 NEVER start Phase 2 while any lane is pending; NEVER report `DONE` with an unhanded
+  CI — either the CI is green (when the orchestrator asked you to wait) or you reported
+  `DONE (PR created, CI pending)` and named the PR (#4781)
 - 🚫 NEVER launch multiple implementer instances for one feature — ONE implementer fans out workers
 - 🚫 NEVER overtake subagent work; NEVER poll subagents in a loop (background + notification, or one TaskOutput check)
 - 🚫 NEVER start without the lock; NEVER forget lock cleanup or releasing the GitHub claim
@@ -236,6 +238,12 @@ On platforms that support tool budgets, dispatch lanes with `{"soft": 80, "hard"
 where hard blocks READ-CLASS tools only (never a mutation): soft means "stop exploring, land
 what you have", hard makes exploration actually stop. Never shrink a hard budget until the
 worker cannot read its own implementation files — that produces fake-done, not scope control.
+**Those are LANE budgets, never the implementer's own.** The implementer must still reach
+Phase 2 after implementing, so its agent header carries a run-sized budget
+(`{"soft": 250, "hard": 400}` on pi). With the lane default on the implementer itself the
+soft injection ("finalize from the context you already have") fires before the five
+reviewers can be dispatched: #4928 shipped as #4929 unreviewed exactly that way. If a
+dispatcher overrides the budget for one run, it must raise it, never lower it.
 
 **Handoff file — `<repo>.wt-pool/handoff/<slot>.md` (every lane, every exit path).** Rewrite
 it after every commit and at least every 15 minutes, ≤10 lines: done / next / key
@@ -344,13 +352,42 @@ workflows — "no checks"/"pending forever" is the conflict signature, not an ou
 `gh pr view --json mergeable,mergeStateStatus,headRefOid,statusCheckRollup`; if
 conflicting → rebase your head branch (pre-authorized) → `git push --force-with-lease`.
 
-**CI Fix Loop:**
-1. Push, create PR → 2. preflight → 3. local small-scoped checks →
-4. `gh pr checks <N> --watch` → 5. zero checks / stale head SHA → back to 2 →
-6. `gh` unreachable after 3 tries → `Status: DONE (CI unavailable)` +
-   `Full regression: NOT RUN — CI unreachable (<error>)`, keep PR open — never fill the
-   gap with local full tests → 7. green → DONE gate → 8. red → triage (REFERENCE.md §E:
-   out-of-sync / conflict / your bug / infra / third-party) → 9. same job fails 3+ → `BLOCKED`.
+**CI handoff — you do NOT wait for CI (#4781, A/B verified 2026-12-07).**
+
+Push, create the PR, run the local small-scoped checks, then report
+`Status: DONE (PR created, CI pending)` and **stop**. The orchestrator drives
+`gh pr checks --watch` and re-dispatches you if CI goes red.
+
+Why (measured, same model / same repo / same task class):
+
+| | child waits for CI | orchestrator waits |
+|---|---|---|
+| time spent after PR creation | **40.8 min** | **0.7 min** |
+| run terminated by the 90-min timeout | **yes** | no |
+| CI outcome | 7/7 green | 7/7 green |
+
+`gh pr checks --watch` blocks the child's pausable timeout timer without pausing it
+(`pauseForSupervisorWait` only pauses on `contact_supervisor`/`intercom ask`), so every
+minute spent waiting for CI is a minute burned from the child's own budget — and it is
+spent serially, whereas the orchestrator can wait on several lanes at once. Skipping the
+wait removed a run that would otherwise have been killed at the hard cap.
+
+Exception — keep waiting only when the orchestrator explicitly asks for it in the task
+(e.g. an experiment measuring the opposite), or when there is no orchestrator to hand off
+to (a standalone `pi` run with no parent). Say so in the report when you apply it.
+
+**Pre-handoff checklist (must all be true before reporting pending):**
+1. PR created against the correct base, conventional-commit title, template body filled
+2. local small-scoped checks run and green (they are your evidence, not CI's)
+3. branch pushed; `git rev-list --count HEAD..origin/<base>` = 0; no conflict markers
+4. report names the PR number and lists what CI must prove
+
+If CI later goes red, the orchestrator re-dispatches a focused fix; do not pre-empt it by
+waiting, and do not "fix" by weakening the check.
+
+**Do not** substitute extra local runs for the handoff: an A/B run showed a child running
+`pytest` 20 times before opening its PR and still getting killed at the cap, while another
+ran it 6 times and passed CI first try. Repeated local re-runs are not evidence.
 
 **Final gate before DONE:**
 
@@ -364,7 +401,7 @@ grep -rnE '^(<<<<<<<|=======|>>>>>>>)' --include='*.py' --include='*.ts' --inclu
 ## Quality & Escalation
 
 **Self-review before reporting:** acceptance criteria met; issue claim settled; verification
-matches CI mode; Lane Scope Audit done; CI green (or `DONE (CI unavailable)` recorded);
+matches CI mode; Lane Scope Audit done; CI handed off (`DONE (PR created, CI pending)`) or green when asked to wait;
 preflight clean (`mergeable=MERGEABLE`, checks on current head); not behind base; no
 conflict markers; no TODO/FIXME/HACK left; follows AGENTS.md; no out-of-scope changes;
 error handling covers edge cases; no hardcoded values that should be configurable.
@@ -383,7 +420,9 @@ diff → report findings; CI fundamentally broken → `BLOCKED`.
 ### Task: <title>    ### Status: DONE | BLOCKED | NEEDS_CONTEXT
 ### Summary / ### Changes (grouped by area) / ### PR <URL or N/A>
 ### Issue Claim   #<N>: assignee=@me, inprogress released | FAILED — <reason> | no issue reference
-### CI Status     green via gh pr checks; branch synced (rev-list = 0); no conflict markers.
+### CI Status     DONE (PR created, CI pending) — PR #<n> handed to the orchestrator;
+                  branch synced (rev-list = 0); no conflict markers.
+                  Or (asked to wait): green via gh pr checks.
                   Or: DONE (CI unavailable) + Full regression: NOT RUN — CI unreachable (<err>)
 ### Test Results  <summary>
 ### Lane Scope Compliance   <dispatched agents; "no scope violations" | ⚠ lines>
