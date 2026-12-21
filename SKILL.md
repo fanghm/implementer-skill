@@ -418,6 +418,22 @@ exists; base sync unsafely conflicting. A conflicted PR is never BLOCKED — it 
 **NEEDS_CONTEXT:** needed files/info unavailable. **No PR:** investigation/docs or trivial
 diff → report findings; CI fundamentally broken → `BLOCKED`.
 
+**Never absorb a tooling/process exception.** Every failure that is not a defect in your diff
+resolves to exactly one of three disposals — *fix it*, *defer it with the CI job named*, or
+*file an issue* — and saying nothing is not one of them:
+
+| Class | Signal | Disposal |
+|---|---|---|
+| **fix** | a repo guard is telling you what you forgot to register (size cap, coverage/gate registry, audit catalog, schema pins, contract drift, multi-head migration, graded lint) | change code / register; never whitelist, rewrite the assertion, or raise the cap |
+| **defer** | environment/resource: `timeout` exit 124, OOM/SIGABRT, swap thrash, `ENOSPC`, port or file-lock contention, network reset, runner queue starvation, a local optional dependency or generated file missing, local-vs-CI version/timezone/locale skew | `Deferred gates: <the concrete CI job>`. If it also made your conclusion wrong, treat it as the third class too |
+| **file an issue** | a defective tool or workflow that will keep costing agents time: provider concurrency limits, a child reporting DONE without commits or a PR, `sleep` polling / whole-disk `find` / self-written verifiers that hang, scope violations, an instruction that contradicts this skill, output-free long commands misread as hangs, echoed script lines misread as errors, flakes, date/timezone-bomb assertions | open an issue carrying **the exact command + exit code + the key stderr lines + the workaround you used** |
+
+File the issue when **any** holds: **recurrence** (same exception in two different lanes),
+**blocking** (a single occurrence cost ≥10 min), **misleading** (it made a lane reach a wrong
+verdict — OOM read as "slow", a timeout read as "failed", a flake read as "green"). "Command
+X failed" with no command and no exit code is not a report — the next reader cannot reproduce it
+or tell whether it was fixed.
+
 ## Report Format
 
 ```

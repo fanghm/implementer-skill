@@ -125,6 +125,15 @@ lane is already running it, run lint + targeted tests and defer typecheck with t
 Conditions that do NOT justify the deferral: a healthy host, a small diff in a small package, or
 the lane merely running late. The bar is the machine, not the schedule.
 
+**Run it once, at one point — not after every push.** The gate is worth its cost only at the
+moment it can save a CI round-trip, i.e. **after the last change that could alter types and
+before the push that opens the PR** (in this skill: end of Phase 2.5, before Phase 3). Running it
+while the implementation is still churning buys nothing; re-running it after every push buys
+nothing either unless the build is incremental (check; many are not). Two separate triggers
+exist and are not "one more run": a **CI red on type errors** (reproduce locally, iterate — that
+loop has its own convergence), and a **contract-surface change** (exported types, function
+signatures, shared interfaces, where a targeted test imports only some consumers).
+
 **Flake verdict — a red that is not a regression.** A failing test that PASSES when re-run as
 a single node (`pytest <file>::<node> -q`) under the same command shape is a FLAKE, not a red:
 record it (file::node, the failure text, the shard command, the wall time), continue the lane,
