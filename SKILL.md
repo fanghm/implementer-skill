@@ -341,6 +341,11 @@ PR: conventional-commit title; body covers what/why, test plan, limitations.
 **Local small-scoped verification (yours alone, after every push):**
 - Python changed: `ruff check app/` + `ruff format --check app/` + targeted `pytest -q <files>`
 - Web changed: `pnpm --dir web run lint && typecheck` + targeted `vitest run <files>`
+  **Typecheck may be deferred to CI** when the host is resource-constrained (a full
+  `tsc -b --noEmit` costs 4–7 min and 3–5 GB, and two in parallel exhaust an 11 GB machine) or
+  when another frontend lane is already running it. Then run `pnpm --dir web run lint`, the
+  targeted tests, and record `Deferred gates: Frontend Lint, Type Check & Build` in the report —
+  skip silently and it is a violation, name it and it is a resolved gate (REFERENCE.md §C).
 - API contract changed → fullstack-contract-check; acceptance-criteria UI → page-verify
   — each only when database-free/container-free; else residual risk.
 - Full regression: CI-backed → never locally; CI-absent → you run it once here, on the
