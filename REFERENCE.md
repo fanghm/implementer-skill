@@ -27,7 +27,10 @@ ALLOWED here:
 - installing the dependencies your allowed commands need — a worktree lane cannot run its
   allowed tests without it
 - fast gates on the paths you changed: lint, format, typecheck — scoped to those paths
-  (typecheck is inherently whole-project — that is fine; format/lint/check gates are not)
+  (typecheck is inherently whole-project — that is fine; format/lint/check gates are not).
+  Typecheck may be reported under `Deferred gates: Frontend Lint, Type Check & Build` instead of
+  run, when the host is memory-constrained or another lane already holds a `tsc -b` running —
+  never skipped silently (see §C).
 - read-only artifact verifiers for obligations this contract does not waive
   (e.g. an i18n key check, an import/compile smoke of the package you changed)
 - targeted tests you name by file, run with the repo package manager, only when they are
@@ -112,6 +115,15 @@ State the mode and why in one line before dispatching workers.
 duplicates the owner's run); never pull/build/start a container unless the repo's documented
 workflow requires it; prefer deferring over guessing; record every deferral with the exact
 command and owner — a deferred gate nobody claims is the failure mode this policy creates.
+
+**Resource-constrained hosts — whole-project typecheck is the exception.** A whole-project
+typecheck (`tsc -b --noEmit` and equivalents) is the one fast gate whose cost scales with the
+repository, not with the diff: measured 4–7 min and 3–5 GB in a large React app, enough that
+two lanes running it at once exhaust an 11 GB host. When the host is short of memory or another
+lane is already running it, run lint + targeted tests and defer typecheck with the words
+`Deferred gates: Frontend Lint, Type Check & Build` (name the CI job, not "typecheck").
+Conditions that do NOT justify the deferral: a healthy host, a small diff in a small package, or
+the lane merely running late. The bar is the machine, not the schedule.
 
 **Flake verdict — a red that is not a regression.** A failing test that PASSES when re-run as
 a single node (`pytest <file>::<node> -q`) under the same command shape is a FLAKE, not a red:
