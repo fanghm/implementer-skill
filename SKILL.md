@@ -130,8 +130,7 @@ is why the self-healing rule is still needed for SIGKILL — a trap cannot run a
 - 🚫 NEVER cherry-pick into / modify master/main directly; NEVER leave partial work
 - 🚫 NEVER attempt cross-branch integration in the orchestrator session
 - 🚫 NEVER start Phase 2 while any lane is pending; NEVER report `DONE` with an unhanded
-  CI — either the CI is green (when the orchestrator asked you to wait) or you reported
-  `DONE (PR created, CI pending)` and named the PR (#4781)
+  CI — report `DONE (PR created, CI pending)` and name the PR (#4781)
 - 🚫 NEVER launch multiple implementer instances for one feature — ONE implementer fans out workers
 - 🚫 NEVER overtake subagent work; NEVER poll subagents in a loop (background + notification, or one TaskOutput check)
 - 🚫 NEVER start without the lock; NEVER forget lock cleanup or releasing the GitHub claim
@@ -377,9 +376,14 @@ minute spent waiting for CI is a minute burned from the child's own budget — a
 spent serially, whereas the orchestrator can wait on several lanes at once. Skipping the
 wait removed a run that would otherwise have been killed at the hard cap.
 
-Exception — keep waiting only when the orchestrator explicitly asks for it in the task
-(e.g. an experiment measuring the opposite), or when there is no orchestrator to hand off
-to (a standalone `pi` run with no parent). Say so in the report when you apply it.
+**No orchestrator-request override.** Even when the task prompt or the user's overall
+acceptance criteria say “fix CI until it is all green” / “CI 全通过” (or otherwise put the
+end-to-end delivery gate in the task), that gate belongs to the orchestrator — it is never
+an instruction for the implementer child to wait. Do not `sleep`, loop, or run
+`gh pr checks --watch` for CI: report `DONE (PR created, CI pending)` and let the
+orchestrator drive CI and dispatch a focused fix-worker if it goes red. The only exception
+is a standalone `pi` run with no orchestrator/parent to hand off to — say so in the report
+when you apply it.
 
 **Pre-handoff checklist (must all be true before reporting pending):**
 1. PR created against the correct base, conventional-commit title, template body filled
@@ -406,7 +410,7 @@ grep -rnE '^(<<<<<<<|=======|>>>>>>>)' --include='*.py' --include='*.ts' --inclu
 ## Quality & Escalation
 
 **Self-review before reporting:** acceptance criteria met; issue claim settled; verification
-matches CI mode; Lane Scope Audit done; CI handed off (`DONE (PR created, CI pending)`) or green when asked to wait;
+matches CI mode; Lane Scope Audit done; CI handed off (`DONE (PR created, CI pending)`);
 preflight clean (`mergeable=MERGEABLE`, checks on current head); not behind base; no
 conflict markers; no TODO/FIXME/HACK left; follows AGENTS.md; no out-of-scope changes;
 error handling covers edge cases; no hardcoded values that should be configurable.
@@ -443,7 +447,6 @@ or tell whether it was fixed.
 ### Issue Claim   #<N>: assignee=@me, inprogress released | FAILED — <reason> | no issue reference
 ### CI Status     DONE (PR created, CI pending) — PR #<n> handed to the orchestrator;
                   branch synced (rev-list = 0); no conflict markers.
-                  Or (asked to wait): green via gh pr checks.
                   Or: DONE (CI unavailable) + Full regression: NOT RUN — CI unreachable (<err>)
 ### Test Results  <summary>
 ### Lane Scope Compliance   <dispatched agents; "no scope violations" | ⚠ lines>
@@ -460,3 +463,10 @@ The orchestrator reads reports and decides; it never writes code, resolves confl
 commits. Multi-lane features use ONE implementer. One issue = one implementer (GitHub
 assignee arbitrates). Stale-lock removal requires explicit user confirmation — the user
 may know why it exists.
+
+The orchestrator owns the final delivery gate: driving CI to green, re-dispatching a
+focused fix-worker when CI goes red, squash-merging, deleting/cleaning branches, and
+returning to the latest base. When the user asks for those outcomes, keep them in the
+orchestrator's plan — do not write “wait for CI / fix CI until green” into the implementer
+child's task. The child's task ends at implementation, review, local small-scoped checks,
+and PR creation.
